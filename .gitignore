@@ -1,0 +1,58 @@
+# Build output
+/target/
+/dist/
+**/*.rs.bk
+
+# Notes and state: user data never belongs in the repository
+notes/
+history/
+panes/
+state.json
+*.log
+
+# Lock files, except Cargo's (it pins the release build)
+*.lock
+!Cargo.lock
+
+# Secrets and local environment
+.env
+.env.*
+*.pem
+*.key
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+.fseventsd
+
+# Windows
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+Desktop.ini
+desktop.ini
+$RECYCLE.BIN/
+*.lnk
+*.stackdump
+
+# Linux
+.directory
+.Trash-*
+.nfs*
+
+# Editors and IDEs
+.idea/
+.vscode/
+*.code-workspace
+*.sublime-project
+*.sublime-workspace
+*.swp
+*.swo
+*~
+\#*\#
+.#*

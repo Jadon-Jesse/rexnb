@@ -1,0 +1,119 @@
+name: Release
+
+# Push a tag like v0.1.0 (matching Cargo.toml's version) to build every
+# target and publish a GitHub release with its archives and SHA256SUMS.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            runs: true
+          - target: x86_64-apple-darwin
+            os: macos-latest
+            runs: false
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            runs: true
+            rustflags: -C linker=rust-lld -C linker-flavor=ld.lld -C link-self-contained=yes
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-latest
+            runs: false
+            rustflags: -C linker=rust-lld -C linker-flavor=ld.lld -C link-self-contained=yes
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches Cargo.toml
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME doesn't match Cargo.toml version $version"
+            exit 1
+          fi
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+          rustup default stable
+
+      - name: Build
+        env:
+          RUSTFLAGS: ${{ matrix.rustflags }}
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Smoke test
+        if: matrix.runs
+        run: ./target/${{ matrix.target }}/release/rexnb version
+
+      - name: Package
+        shell: bash
+        env:
+          COPYFILE_DISABLE: "1" # no macOS extended attributes in the archive
+        run: |
+          pkg="rexnb-${{ matrix.target }}"
+          mkdir -p "dist/$pkg"
+          cp "target/${{ matrix.target }}/release/rexnb" "dist/$pkg/"
+          cp lua/rexnb.lua scripts/add-to-init.sh scripts/remove-from-init.sh \
+             install.sh uninstall.sh README.md CHANGELOG.md LICENSE "dist/$pkg/"
+          if tar --version 2>/dev/null | grep -q bsdtar; then xattrs=--no-xattrs; else xattrs=; fi
+          tar $xattrs -C dist -czf "dist/$pkg.tar.gz" "$pkg"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rexnb-${{ matrix.target }}
+          path: dist/rexnb-${{ matrix.target }}.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rexnb-*
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum rexnb-*.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Release notes from CHANGELOG.md
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '
+            $0 ~ "^## \\[" v "\\]" { on = 1; next }
+            on && /^## \[/ { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "See CHANGELOG.md." > notes.md
+          cat notes.md
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/SHA256SUMS \
+            --title "rexnb $GITHUB_REF_NAME" --notes-file notes.md --verify-tag

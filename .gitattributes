@@ -1,0 +1,29 @@
+# Normalise line endings: text is stored with LF in the repository and
+# checked out with LF everywhere, Windows included. Shell scripts and Lua
+# break with CRLF, so nothing here relies on core.autocrlf.
+* text=auto eol=lf
+
+*.rs     text eol=lf diff=rust
+*.lua    text eol=lf
+*.sh     text eol=lf
+*.md     text eol=lf diff=markdown
+*.toml   text eol=lf
+*.yml    text eol=lf
+*.json   text eol=lf
+LICENSE  text eol=lf
+Cargo.lock text eol=lf linguist-generated=true -diff
+
+# Binary files: never converted or diffed as text.
+*.png    binary
+*.jpg    binary
+*.gif    binary
+*.ico    binary
+*.gz     binary
+*.zip    binary
+
+# Keep repository plumbing out of source archives (git archive / GitHub's
+# "Download ZIP").
+.gitattributes export-ignore
+.gitignore     export-ignore
+.github        export-ignore
+.editorconfig  export-ignore
