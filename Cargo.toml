@@ -5,7 +5,6 @@ edition = "2024"
 description = "Session notes for the Rex terminal: one structured note per session, a keystroke away."
 license = "Apache-2.0"
 repository = "https://github.com/Jadon-Jesse/rexnb"
-homepage = "https://github.com/Jadon-Jesse/rexnb"
 readme = "README.md"
 keywords = ["rex", "terminal", "notes", "tui", "ratatui"]
 categories = ["command-line-utilities"]
