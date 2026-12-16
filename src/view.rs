@@ -21,6 +21,11 @@
 //! tells its times. Saving is never shown: it happens by itself, and only a
 //! failure appears.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
+
 use chrono::NaiveDate;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
@@ -95,9 +100,17 @@ pub enum Kind {
     Blank,
     Header(Sec),
     Item(Sec),
+    /// The rest of a long note, folded away while the cursor is elsewhere:
+    /// how many rows it would take.
+    More(Sec, usize),
     /// The empty log's placeholder.
     LogEmpty,
 }
+
+/// A note longer than this many rows is folded while the cursor is
+/// elsewhere, down to its first `FOLDED_ROWS` rows and a "… more" row.
+const FOLD_OVER: usize = 3;
+const FOLDED_ROWS: usize = 2;
 
 #[derive(Clone, Debug)]
 pub struct Row {
@@ -113,6 +126,9 @@ pub struct Row {
     pub first: bool,
     /// Whether this row shows a placeholder instead of text.
     pub placeholder: bool,
+    /// Whether the row ends where a line of the note ends (at a line break,
+    /// or the end of the note), rather than where wrapping broke it.
+    pub hard: bool,
 }
 
 pub struct Layout {
@@ -121,10 +137,56 @@ pub struct Layout {
     pub time_w: u16,
 }
 
-/// Splits `s` into rows at most `width` columns wide, at spaces where it
-/// can and anywhere when a word is too long. Returns byte ranges. Spaces at
-/// the end of a row may run past `width`: they are invisible.
+/// Splits `s` into rows at most `width` columns wide: at its line breaks,
+/// and within a line at spaces where it can and anywhere when a word is too
+/// long. Returns byte ranges, without the line breaks. Spaces at the end of
+/// a row may run past `width`: they are invisible.
 pub fn wrap(s: &str, width: usize) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut offset = 0;
+    for line in s.split('\n') {
+        out.extend(wrap_line(line, width).into_iter().map(|(a, b)| (offset + a, offset + b)));
+        offset += line.len() + 1;
+    }
+    out
+}
+
+/// Wrapping a long note costs more than hashing it, so a note this long is
+/// wrapped once per width and remembered.
+const REMEMBER_FROM: usize = 4096;
+
+/// A note's rows, as byte ranges.
+type Rows = Rc<Vec<(usize, usize)>>;
+/// What a note's rows were worked out for: its text's hash and length, and
+/// the width.
+type WrapKey = (u64, usize, usize);
+
+thread_local! {
+    static WRAPPED: RefCell<HashMap<WrapKey, Rows>> = RefCell::new(HashMap::new());
+}
+
+fn wrapped(s: &str, width: usize) -> Rows {
+    if s.len() < REMEMBER_FROM {
+        return Rc::new(wrap(s, width));
+    }
+    let mut h = DefaultHasher::new();
+    s.hash(&mut h);
+    let key = (h.finish(), s.len(), width);
+    WRAPPED.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(rows) = cache.get(&key) {
+            return rows.clone();
+        }
+        if cache.len() >= 64 {
+            cache.clear();
+        }
+        let rows = Rc::new(wrap(s, width));
+        cache.insert(key, rows.clone());
+        rows
+    })
+}
+
+fn wrap_line(s: &str, width: usize) -> Vec<(usize, usize)> {
     let width = width.max(1);
     let mut out = Vec::new();
     let (mut start, mut w, mut brk) = (0usize, 0usize, None::<usize>);
@@ -180,7 +242,8 @@ pub fn layout(ed: &Editor, width: u16) -> Layout {
     };
     let text_w = text_width(width, time_w).max(4);
     let mut rows = Vec::new();
-    let blank = |kind| Row { kind, field: None, start: 0, end: 0, x: 0, first: true, placeholder: false };
+    let blank = |kind| Row { kind, field: None, start: 0, end: 0, x: 0, first: true, placeholder: false, hard: true };
+    let focus = (ed.cur.sec, ed.cur.idx);
 
     for sec in [Sec::Next, Sec::Log] {
         rows.push(blank(Kind::Header(sec)));
@@ -191,7 +254,10 @@ pub fn layout(ed: &Editor, width: u16) -> Layout {
         for idx in 0..len {
             let text = ed.text(sec, idx);
             let placeholder = text.is_empty() && len == 1;
-            for (n, (start, end)) in wrap(text, text_w as usize).into_iter().enumerate() {
+            let ranges = wrapped(text, text_w as usize);
+            let fold = (sec, idx) != focus && ranges.len() > FOLD_OVER;
+            let shown = if fold { FOLDED_ROWS } else { ranges.len() };
+            for (n, &(start, end)) in ranges.iter().take(shown).enumerate() {
                 rows.push(Row {
                     kind: Kind::Item(sec),
                     field: Some((sec, idx)),
@@ -200,6 +266,22 @@ pub fn layout(ed: &Editor, width: u16) -> Layout {
                     x: TEXT_X,
                     first: n == 0,
                     placeholder,
+                    hard: end == text.len() || text.as_bytes()[end] == b'\n',
+                });
+            }
+            if fold {
+                // Moving onto it, or clicking it, puts the cursor where the
+                // folded part starts, and the note opens out.
+                let at = ranges[shown].0;
+                rows.push(Row {
+                    kind: Kind::More(sec, ranges.len() - shown),
+                    field: Some((sec, idx)),
+                    start: at,
+                    end: at,
+                    x: TEXT_X,
+                    first: false,
+                    placeholder: false,
+                    hard: false,
                 });
             }
         }
@@ -209,8 +291,14 @@ pub fn layout(ed: &Editor, width: u16) -> Layout {
 }
 
 impl Layout {
-    fn last_of_field(&self, ri: usize) -> bool {
-        self.rows.get(ri + 1).is_none_or(|n| n.field != self.rows[ri].field)
+    /// Whether the note is folded in this layout.
+    pub fn folded(&self, sec: Sec, idx: usize) -> bool {
+        self.rows.iter().any(|r| matches!(r.kind, Kind::More(..)) && r.field == Some((sec, idx)))
+    }
+
+    /// The note's last row.
+    pub fn last_row_of(&self, sec: Sec, idx: usize) -> Option<usize> {
+        self.rows.iter().rposition(|r| r.field == Some((sec, idx)))
     }
 
     /// The row and column (in the content area) of the cursor.
@@ -219,7 +307,7 @@ impl Layout {
             if row.field != Some((cur.sec, cur.idx)) {
                 continue;
             }
-            let fits = cur.col < row.end || (cur.col == row.end && self.last_of_field(ri));
+            let fits = cur.col < row.end || (cur.col == row.end && row.hard);
             if cur.col >= row.start && fits {
                 let text = ed.text(cur.sec, cur.idx);
                 return Some((ri, row.x + text[row.start..cur.col].width() as u16));
@@ -247,7 +335,7 @@ impl Layout {
             }
             acc += gw;
         }
-        if col == row.end && !self.last_of_field(row_at) && row.end > row.start {
+        if col == row.end && !row.hard && row.end > row.start {
             // The end of a wrapped row is the start of the next one: stay on this row.
             col = text[..row.end].grapheme_indices(true).next_back().map_or(row.start, |(i, _)| i);
         }
@@ -484,6 +572,10 @@ pub fn draw(area: Rect, buf: &mut Buffer, f: Frame) -> (Option<Position>, Geomet
             Kind::LogEmpty => {
                 put(buf, x0 + TEXT_X, y, "Done notes land here", text_w, hint);
             }
+            Kind::More(_, n) => {
+                let more = if n == 1 { "… 1 more line".to_string() } else { format!("… {n} more lines") };
+                put(buf, x0 + row.x, y, &more, text_w, hint);
+            }
             Kind::Item(sec) => {
                 let (_, idx) = row.field.unwrap();
                 let item = &note_list(note, sec)[idx];
@@ -605,6 +697,61 @@ pub fn ago(secs: i64) -> String {
 mod tests {
     use super::*;
     use crate::note::parse;
+
+    fn long_note(lines: usize) -> String {
+        (1..=lines).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n")
+    }
+
+    #[test]
+    fn line_breaks_are_rows_of_their_own() {
+        assert_eq!(wrap("ab\ncd", 10), vec![(0, 2), (3, 5)]);
+        assert_eq!(wrap("ab\n\ncd", 10), vec![(0, 2), (3, 3), (4, 6)]);
+        assert_eq!(wrap("ab\n", 10), vec![(0, 2), (3, 3)]);
+    }
+
+    #[test]
+    fn a_long_note_folds_while_the_cursor_is_elsewhere() {
+        let text = format!("## Next\n- [ ] short\n- [ ] {}\n", long_note(40).replace('\n', "\n      "));
+        let mut ed = Editor::new(parse(&text));
+        ed.set_cursor(Cur { sec: Sec::Next, idx: 0, col: 0 });
+        let lay = layout(&ed, 60);
+        let long: Vec<&Row> = lay.rows.iter().filter(|r| r.field == Some((Sec::Next, 1))).collect();
+        assert_eq!(long.len(), 3, "two rows and a fold");
+        assert!(matches!(long[2].kind, Kind::More(Sec::Next, 38)));
+        assert!(lay.folded(Sec::Next, 1));
+
+        // The cursor in it: all 40 lines show.
+        ed.set_cursor(Cur { sec: Sec::Next, idx: 1, col: 0 });
+        let lay = layout(&ed, 60);
+        assert_eq!(lay.rows.iter().filter(|r| r.field == Some((Sec::Next, 1))).count(), 40);
+        assert!(!lay.folded(Sec::Next, 1));
+    }
+
+    #[test]
+    fn the_cursor_finds_its_line_in_a_note_of_several() {
+        let mut ed = Editor::new(parse("## Next\n- [ ] ab\n      cd\n"));
+        let lay = layout(&ed, 60);
+        // At the end of the first line, before its line break: on row one.
+        ed.set_cursor(Cur { sec: Sec::Next, idx: 0, col: 2 });
+        let (r1, x1) = lay.locate(&ed, ed.cur).unwrap();
+        // At the start of the second line: the row below, at the left.
+        ed.set_cursor(Cur { sec: Sec::Next, idx: 0, col: 3 });
+        let (r2, x2) = lay.locate(&ed, ed.cur).unwrap();
+        assert_eq!((r2, x1, x2), (r1 + 1, TEXT_X + 2, TEXT_X));
+        // Down from the first line keeps the column, on the second.
+        ed.set_cursor(Cur { sec: Sec::Next, idx: 0, col: 1 });
+        let down = lay.vertical(&ed, 1, TEXT_X + 1).unwrap();
+        assert_eq!(down.col, 4);
+    }
+
+    #[test]
+    fn wrapping_a_huge_note_is_remembered() {
+        let text = long_note(20_000);
+        let first = wrapped(&text, 50);
+        let again = wrapped(&text, 50);
+        assert!(Rc::ptr_eq(&first, &again), "worked out once");
+        assert_eq!(first.len(), 20_000);
+    }
 
     #[test]
     fn wraps_at_spaces_and_breaks_long_words() {

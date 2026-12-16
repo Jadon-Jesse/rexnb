@@ -179,8 +179,11 @@ pub fn parse(text: &str) -> Note {
     let mut part = Part::Next;
     let mut named = false;
     let mut legacy = Vec::new();
-    for raw in text.lines() {
-        let line = raw.trim_end();
+    let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+    let mut at = 0;
+    while at < lines.len() {
+        let line = lines[at];
+        at += 1;
         if line.trim().is_empty() {
             continue;
         }
@@ -201,7 +204,9 @@ pub fn parse(text: &str) -> Note {
         match part {
             Part::Legacy => legacy.push(Item::new(strip_bullet(line).unwrap_or(line).trim(), None)),
             Part::Next | Part::Log => {
-                let (mut item, done) = parse_item(line, part == Part::Log);
+                let (body, next) = with_continuation(&lines, at - 1);
+                at = next;
+                let (mut item, done) = parse_item(&body, part == Part::Log);
                 if item.text.is_empty() {
                     continue;
                 }
@@ -232,7 +237,66 @@ fn sort_log(log: &mut [Item]) {
     });
 }
 
-/// One line of text can't hold a newline: they become spaces.
+/// How a note's second and later lines are indented in the file: under its
+/// text, past "- [ ] ", the way Markdown continues a list item.
+const CONTINUE: &str = "      ";
+
+/// Whether a line continues the note above it: indented (by at least two
+/// spaces, or a tab) and not blank.
+fn continues(line: &str) -> bool {
+    (line.starts_with("  ") || line.starts_with('\t')) && !line.trim().is_empty()
+}
+
+/// A continuation line without the indent that marks it as one. Indent
+/// beyond that is the text's own (a pasted code block's, say), and stays.
+fn dedent(line: &str) -> &str {
+    if let Some(rest) = line.strip_prefix('\t') {
+        return rest;
+    }
+    let spaces = line.len() - line.trim_start_matches(' ').len();
+    &line[spaces.min(CONTINUE.len())..]
+}
+
+/// The note that starts on `lines[first]`, with its further lines (indented
+/// ones, and blank lines between them) joined on. Returns the note's text,
+/// still with its bullet and times, and the index of the line after it.
+fn with_continuation(lines: &[&str], first: usize) -> (String, usize) {
+    let mut body = lines[first].to_string();
+    let mut next = first + 1;
+    loop {
+        let mut k = next;
+        while k < lines.len() && lines[k].trim().is_empty() {
+            k += 1;
+        }
+        if k >= lines.len() || !continues(lines[k]) {
+            return (body, next);
+        }
+        for _ in next..k {
+            body.push('\n');
+        }
+        body.push('\n');
+        body.push_str(dedent(lines[k]));
+        next = k + 1;
+    }
+}
+
+/// A note's text as the file keeps it: no trailing spaces on its lines, no
+/// blank lines at its start or end, and none of its first line's leading
+/// spaces. Lines between keep their own indent.
+pub fn tidy(s: &str) -> String {
+    let s = s.replace("\r\n", "\n").replace('\r', "\n");
+    let lines: Vec<&str> = s.split('\n').map(str::trim_end).collect();
+    let Some(first) = lines.iter().position(|l| !l.trim().is_empty()) else { return String::new() };
+    let last = lines.iter().rposition(|l| !l.trim().is_empty()).unwrap_or(first);
+    let mut out = lines[first].trim_start().to_string();
+    for line in &lines[first + 1..=last] {
+        out.push('\n');
+        out.push_str(line);
+    }
+    out
+}
+
+/// A name, or a Session Note, is one line: newlines become spaces.
 fn one_line(s: &str) -> String {
     s.replace(['\n', '\r'], " ").trim().to_string()
 }
@@ -240,7 +304,16 @@ fn one_line(s: &str) -> String {
 fn write_item(out: &mut String, item: &Item, done: bool) {
     out.push_str(if done { "- [x] " } else { "- [ ] " });
     // "<!--" in someone's text would end the line's text early on reading.
-    out.push_str(&one_line(&item.text).replace("<!--", "<!−−"));
+    let text = tidy(&item.text).replace("<!--", "<!−−");
+    let mut lines = text.split('\n');
+    out.push_str(lines.next().unwrap_or(""));
+    for line in lines {
+        out.push('\n');
+        if !line.is_empty() {
+            out.push_str(CONTINUE);
+            out.push_str(line);
+        }
+    }
     let times: Vec<String> = [("added", &item.added), ("edited", &item.edited), ("done", &item.done)]
         .into_iter()
         .filter_map(|(k, v)| v.as_ref().map(|v| format!("{k} {v}")))
@@ -440,6 +513,40 @@ mod tests {
         assert_eq!(note.log[0].text, "found the race");
         assert_eq!(note.log[1].done.as_deref(), Some("2026-12-04 14:02:40"));
         assert_eq!(serialize(&note), SAMPLE);
+    }
+
+    #[test]
+    fn a_note_of_several_lines_is_kept_as_one_note() {
+        let mut note = Note::default();
+        let text = "pasted log:\nerror: boom\n\n    at main.rs:12\n<!-- not a comment -->";
+        note.next.push(Item::new(text, Some("2026-12-04 10:00:00".into())));
+        note.next.push(Item::new("after", None));
+        let out = serialize(&note);
+        assert_eq!(
+            out,
+            "#\n\n## Next\n- [ ] pasted log:\n      error: boom\n\n          at main.rs:12\n      <!−− not a comment -->"
+                .to_string()
+                + " <!-- added 2026-12-04 10:00:00 -->\n- [ ] after\n\n## Log\n"
+        );
+        let back = parse(&out);
+        assert_eq!(back.next.len(), 2);
+        assert_eq!(back.next[0].text, "pasted log:\nerror: boom\n\n    at main.rs:12\n<!−− not a comment -->");
+        assert_eq!(back.next[0].added.as_deref(), Some("2026-12-04 10:00:00"));
+        assert_eq!(back.next[1].text, "after");
+        assert_eq!(canon(&back), back, "reading what it wrote changes nothing");
+    }
+
+    #[test]
+    fn a_long_note_tidies_its_edges_but_not_its_middle() {
+        assert_eq!(tidy("\n\n  first  \n  second  \n\n\n"), "first\n  second");
+        assert_eq!(tidy(" \n \n"), "");
+        // An editor that trims the spaces off blank lines changes nothing.
+        let written = "## Next\n- [ ] a\n\n      b\n- [ ] c\n";
+        let note = parse(written);
+        assert_eq!(note.next.iter().map(|i| i.text.as_str()).collect::<Vec<_>>(), ["a\n\nb", "c"]);
+        // A blank line then an unindented line ends the note.
+        let note = parse("## Next\n- [ ] a\n\nloose line\n");
+        assert_eq!(note.next.len(), 2);
     }
 
     #[test]

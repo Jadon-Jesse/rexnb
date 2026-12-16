@@ -35,6 +35,9 @@ enum Kind {
 }
 
 const UNDO_LIMIT: usize = 400;
+/// Undo keeps at most this much note text in all; past it, the oldest steps
+/// go (a few large pastes would otherwise keep hundreds of copies).
+const UNDO_BYTES: usize = 16 << 20;
 /// Changes this soon after a note was added count as writing it, not as
 /// editing it.
 const EDIT_GRACE_SECS: i64 = 120;
@@ -73,6 +76,20 @@ fn word_right(s: &str, col: usize) -> usize {
     let skip = after.len() - after.trim_start().len();
     let rest = &after[skip..];
     col + skip + rest.find(char::is_whitespace).unwrap_or(rest.len())
+}
+
+/// The start of the line `col` is on, within a note of several lines.
+fn line_start(s: &str, col: usize) -> usize {
+    s[..col].rfind('\n').map_or(0, |i| i + 1)
+}
+
+/// The end of the line `col` is on (before its line break, if any).
+fn line_end(s: &str, col: usize) -> usize {
+    s[col..].find('\n').map_or(s.len(), |i| col + i)
+}
+
+fn text_bytes(note: &Note) -> usize {
+    note.next.iter().chain(&note.log).map(|i| i.text.len()).sum()
 }
 
 fn seconds_between(a: &str, b: &str) -> Option<i64> {
@@ -229,6 +246,10 @@ impl Editor {
             if self.undo.len() > UNDO_LIMIT {
                 self.undo.remove(0);
             }
+            let mut kept: usize = self.undo.iter().map(|(n, _)| text_bytes(n)).sum();
+            while kept > UNDO_BYTES && self.undo.len() > 1 {
+                kept -= text_bytes(&self.undo.remove(0).0);
+            }
         }
         self.redo.clear();
         self.last = Some(kind);
@@ -331,14 +352,33 @@ impl Editor {
         self.last = None;
     }
 
+    /// To the start of the line (of a note of several lines, the line the
+    /// cursor is on).
     pub fn home(&mut self) {
-        self.cur.col = 0;
+        self.cur.col = line_start(self.cur_text(), self.cur.col);
         self.last = None;
     }
 
     pub fn end(&mut self) {
-        self.cur.col = self.cur_text().len();
+        self.cur.col = line_end(self.cur_text(), self.cur.col);
         self.last = None;
+    }
+
+    /// ⌥↓: the start of the next note (past a long one in one key); at the
+    /// last note, its end.
+    pub fn next_note(&mut self) {
+        match self.field_after(self.cur.sec, self.cur.idx) {
+            Some((s, i)) => self.go(s, i, false),
+            None => self.go(self.cur.sec, self.cur.idx, true),
+        }
+    }
+
+    /// ⌥↑: the start of the note before; at the first, its start.
+    pub fn prev_note(&mut self) {
+        match self.field_before(self.cur.sec, self.cur.idx) {
+            Some((s, i)) => self.go(s, i, false),
+            None => self.go(self.cur.sec, self.cur.idx, false),
+        }
     }
 
     pub fn doc_start(&mut self) {
@@ -376,6 +416,26 @@ impl Editor {
             self.enter();
             self.insert_plain(line);
         }
+    }
+
+    /// Pastes text into the note under the cursor, line breaks and all: a
+    /// paste is one note, however many lines it has. Tabs become spaces and
+    /// other control characters go. Undoes in one step. Returns how many
+    /// lines it pasted.
+    pub fn paste(&mut self, text: &str) -> usize {
+        let text = text.replace("\r\n", "\n").replace('\r', "\n").replace('\t', "    ");
+        let text: String = text.chars().filter(|&c| c == '\n' || !c.is_control()).collect();
+        if text.is_empty() {
+            return 0;
+        }
+        self.checkpoint(Kind::Other);
+        let Cur { sec, idx, col } = self.cur;
+        self.list_mut(sec)[idx].text.insert_str(col, &text);
+        self.touch(sec, idx);
+        self.cur.col += text.len();
+        // Typing after a paste is a step of its own.
+        self.last = None;
+        text.matches('\n').count() + 1
     }
 
     fn insert_plain(&mut self, s: &str) {
@@ -544,23 +604,48 @@ impl Editor {
         self.cur.col = start;
     }
 
+    /// ⌃U: delete to the start of the line.
     pub fn delete_to_start(&mut self) {
         let Cur { sec, idx, col } = self.cur;
-        if col == 0 {
+        let start = line_start(self.cur_text(), col);
+        if col == start {
             return;
         }
         self.checkpoint(Kind::Other);
-        self.list_mut(sec)[idx].text.replace_range(..col, "");
+        self.list_mut(sec)[idx].text.replace_range(start..col, "");
         self.touch(sec, idx);
-        self.cur.col = 0;
+        self.cur.col = start;
     }
 
-    /// ⌃K: delete to the end of the note; on an empty note, remove it.
+    /// ⌃X: delete the note under the cursor, whatever is in it. Undo brings
+    /// it back. Next keeps an empty note to type into.
+    pub fn delete_note(&mut self) -> bool {
+        let Cur { sec, idx, .. } = self.cur;
+        if sec == Sec::Next && self.note.next.len() == 1 && self.cur_text().is_empty() {
+            return false;
+        }
+        self.checkpoint(Kind::Other);
+        self.remove(sec, idx);
+        if sec == Sec::Log && self.note.log.is_empty() {
+            self.cur = self.resume_point();
+        } else {
+            self.cur = Cur { sec, idx: idx.min(self.len(sec) - 1), col: 0 };
+        }
+        true
+    }
+
+    /// ⌃K: delete to the end of the line (at a line's end, join the next
+    /// one on); on an empty note, remove it.
     pub fn kill(&mut self) {
         let Cur { sec, idx, col } = self.cur;
-        if col < self.cur_text().len() {
+        let end = line_end(self.cur_text(), col);
+        if col < end {
             self.checkpoint(Kind::Other);
-            self.list_mut(sec)[idx].text.truncate(col);
+            self.list_mut(sec)[idx].text.replace_range(col..end, "");
+            self.touch(sec, idx);
+        } else if col < self.cur_text().len() {
+            self.checkpoint(Kind::Other);
+            self.list_mut(sec)[idx].text.replace_range(col..col + 1, "");
             self.touch(sec, idx);
         } else if self.cur_text().is_empty() && (sec == Sec::Log || self.len(sec) > 1) {
             self.checkpoint(Kind::Other);
@@ -612,6 +697,91 @@ mod tests {
         assert_eq!(texts(&n.next), ["render view", "wire Lua", "write README"]);
         assert!(n.next.iter().all(|i| i.added.as_deref() == Some("2026-12-04 12:00:00")));
         assert!(n.next.iter().all(|i| i.edited.is_none()), "writing a note isn't editing it");
+    }
+
+    #[test]
+    fn a_paste_is_one_note_and_undoes_in_one_step() {
+        let mut e = ed("## Next\n- [ ] see:\n- [ ] other\n");
+        e.set_cursor(Cur { sec: Sec::Next, idx: 0, col: 4 });
+        assert_eq!(e.paste(" first\r\nsecond\tx\u{7}\n\nlast"), 4);
+        assert_eq!(e.text(Sec::Next, 0), "see: first\nsecond    x\n\nlast");
+        assert_eq!(e.len(Sec::Next), 2, "no new notes");
+        e.insert("!");
+        assert!(e.undo(), "the typing after it is its own step");
+        assert!(e.undo());
+        assert_eq!(e.text(Sec::Next, 0), "see:");
+    }
+
+    #[test]
+    fn line_keys_work_on_the_line_the_cursor_is_on() {
+        let mut e = ed("");
+        e.paste("one two\nthree four\nfive");
+        e.set_cursor(Cur { sec: Sec::Next, idx: 0, col: 13 }); // "three |four"
+        e.home();
+        assert_eq!(e.cur.col, 8);
+        e.end();
+        assert_eq!(e.cur.col, 18);
+        e.set_cursor(Cur { sec: Sec::Next, idx: 0, col: 14 });
+        e.kill();
+        assert_eq!(e.text(Sec::Next, 0), "one two\nthree \nfive");
+        e.kill(); // at the line's end: joins the next line on
+        assert_eq!(e.text(Sec::Next, 0), "one two\nthree five");
+        e.delete_to_start();
+        assert_eq!(e.text(Sec::Next, 0), "one two\nfive");
+    }
+
+    #[test]
+    fn delete_note_removes_it_and_undo_brings_it_back() {
+        let mut e = ed("## Next\n- [ ] a\n- [ ] b\n- [ ] c\n\n## Log\n- [x] d\n");
+        e.set_cursor(Cur { sec: Sec::Next, idx: 1, col: 1 });
+        assert!(e.delete_note());
+        assert_eq!(texts(&e.note().next), ["a", "c"]);
+        assert_eq!(e.cur, Cur { sec: Sec::Next, idx: 1, col: 0 }, "on the note that took its place");
+        assert!(e.undo());
+        assert_eq!(texts(&e.note().next), ["a", "b", "c"]);
+        // The last done note: the cursor goes back to Next.
+        e.set_cursor(Cur { sec: Sec::Log, idx: 0, col: 0 });
+        assert!(e.delete_note());
+        assert!(e.note().log.is_empty());
+        assert_eq!(e.cur.sec, Sec::Next);
+        // The only note left, emptied, then nothing left to delete.
+        let mut e = ed("## Next\n- [ ] only\n");
+        assert!(e.delete_note());
+        assert_eq!(texts(&e.note().next), [""]);
+        assert!(!e.delete_note());
+    }
+
+    #[test]
+    fn note_jumps_skip_a_long_note_in_one_key() {
+        let mut e = ed("## Next\n- [ ] a\n- [ ] b\n\n## Log\n- [x] c\n");
+        e.set_cursor(Cur { sec: Sec::Next, idx: 0, col: 1 });
+        e.paste(&"x\n".repeat(500));
+        e.next_note();
+        assert_eq!(e.cur, Cur { sec: Sec::Next, idx: 1, col: 0 });
+        e.next_note();
+        assert_eq!(e.cur, Cur { sec: Sec::Log, idx: 0, col: 0 });
+        e.next_note();
+        assert_eq!(e.cur, Cur { sec: Sec::Log, idx: 0, col: 1 }, "the last note: its end");
+        e.prev_note();
+        e.prev_note();
+        e.prev_note();
+        assert_eq!(e.cur, Cur { sec: Sec::Next, idx: 0, col: 0 });
+    }
+
+    #[test]
+    fn undo_keeps_a_memory_budget() {
+        // One large paste, then a lot of typing: every step would keep a
+        // copy of the pasted megabyte.
+        let mut e = ed("");
+        e.paste(&"y".repeat(1 << 20));
+        for _ in 0..60 {
+            e.break_run();
+            e.insert("z");
+        }
+        let kept: usize = e.undo.iter().map(|(n, _)| text_bytes(n)).sum();
+        assert!(kept <= UNDO_BYTES, "kept {kept} bytes");
+        assert!(e.undo.len() >= 15, "but still plenty of steps: {}", e.undo.len());
+        assert!(e.undo(), "recent steps still undo");
     }
 
     #[test]
