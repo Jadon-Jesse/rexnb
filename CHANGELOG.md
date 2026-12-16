@@ -6,6 +6,38 @@ All notable changes to rexnb are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-16
+
+### Added
+
+- **⌃C copies** the note you're on, all of it, to the clipboard of the
+  device you're using (through Rex, so it works for sessions on other
+  hosts too).
+- **⌃X deletes** the note you're on; ⌃Z brings it back.
+- **Pasting long content:** a paste goes into the note you're on, line
+  breaks and all, as one note (up to 1 MB). Notes longer than three rows
+  fold to two rows and "… N more lines" while you're elsewhere, and open
+  out when you move onto them. **⌥↑ / ⌥↓** jump to the note before or
+  after.
+
+### Changed
+
+- **A smaller note pane:** it opens at about 64 columns by 24 rows in the
+  top-right corner (narrow windows: nearly full width, half height). Sizes
+  remembered from 0.1.0 are reset once; sizes you set after that stay.
+- **Esc is the only key that hides the note:** ⌃C now copies, and ⌃Q is
+  gone.
+- Home/End, ⌃A/⌃E, ⌃K and ⌃U work on the line the cursor is on.
+- Undo keeps at most 16 MB of history, so large pastes can't make it grow
+  without bound.
+
+### Upgrading
+
+Notes now keep their line breaks: a note's further lines are indented under
+it in the file. rexnb 0.1.0 would read each of those lines as a note of its
+own, so update every machine whose sessions you use (open note panes pick
+up the new version by themselves).
+
 ## [0.1.0] - 2026-12-09
 
 The first release: one note per Rex session, a keystroke away.
@@ -35,5 +67,6 @@ The first release: one note per Rex session, a keystroke away.
   and arm64), or builds from source, and an uninstaller that leaves notes
   alone.
 
-[Unreleased]: https://github.com/Jadon-Jesse/rexnb/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Jadon-Jesse/rexnb/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Jadon-Jesse/rexnb/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Jadon-Jesse/rexnb/releases/tag/v0.1.0
