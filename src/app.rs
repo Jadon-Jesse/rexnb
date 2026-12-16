@@ -1167,14 +1167,12 @@ impl App {
         match kind {
             MouseEventKind::ScrollUp => self.scroll = self.scroll.saturating_sub(3),
             MouseEventKind::ScrollDown => self.scroll += 3,
-            MouseEventKind::Down(MouseButton::Left) => {
-                if row >= body.y && row < body.y + body.height {
-                    let lay = view::layout(&self.ed, body.width);
-                    let ri = self.scroll + (row - body.y) as usize;
-                    if let Some(cur) = lay.hit(&self.ed, ri, col.saturating_sub(body.x)) {
-                        self.ed.set_cursor(cur);
-                        self.follow = true;
-                    }
+            MouseEventKind::Down(MouseButton::Left) if row >= body.y && row < body.y + body.height => {
+                let lay = view::layout(&self.ed, body.width);
+                let ri = self.scroll + (row - body.y) as usize;
+                if let Some(cur) = lay.hit(&self.ed, ri, col.saturating_sub(body.x)) {
+                    self.ed.set_cursor(cur);
+                    self.follow = true;
                 }
             }
             _ => {}
