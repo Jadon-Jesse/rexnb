@@ -63,7 +63,7 @@ use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
 use serde_json::{Value, json};
 
-use crate::editor::Editor;
+use crate::editor::{Cur, Editor};
 use crate::note::{self, Note};
 use crate::store::{EditState, Handoff, Meta, Stamp, Store};
 use crate::view::{self, Geometry, Status, Theme};
@@ -80,6 +80,38 @@ const REMARK_FOR: Duration = Duration::from_secs(4);
 const PANE_LOCK_WAIT: Duration = Duration::from_millis(250);
 /// After a failed save, a second Esc within this long hides the note anyway.
 const HIDE_ANYWAY_FOR: Duration = Duration::from_secs(4);
+/// The most a single paste can bring in.
+const PASTE_MAX: usize = 1 << 20;
+/// The most ⌃C copies at once: the clipboard write travels to the Rex app
+/// as one terminal escape sequence.
+const COPY_MAX: usize = 1 << 20;
+
+/// Standard base64, for the clipboard escape sequence (OSC 52).
+fn base64(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = match chunk {
+            [a, b, c] => (*a as u32) << 16 | (*b as u32) << 8 | *c as u32,
+            [a, b] => (*a as u32) << 16 | (*b as u32) << 8,
+            [a] => (*a as u32) << 16,
+            _ => unreachable!(),
+        };
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(ABC[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// How many lines, said plainly.
+fn lines(n: usize) -> String {
+    if n == 1 { "1 line".into() } else { format!("{n} lines") }
+}
 /// Marks a paste as a message from rexnb's Lua side. Private-use
 /// characters: nothing a person pastes starts with them.
 pub const MAGIC: &str = "\u{F8FF}rexnb\u{F8FF}";
@@ -617,6 +649,39 @@ impl App {
         }
     }
 
+    /// ⌃C: copies the note under the cursor, all of it, to the clipboard of
+    /// the device you're using. It goes as a terminal clipboard write (OSC
+    /// 52), which the Rex app takes from the focused pane, so it works the
+    /// same for a session on another host.
+    fn copy(&mut self) {
+        let Cur { sec, idx, .. } = self.ed.cur;
+        let text = note::tidy(self.ed.text(sec, idx));
+        if text.is_empty() {
+            return self.remark("nothing to copy");
+        }
+        if text.len() > COPY_MAX {
+            return self.remark("too long to copy (over 1 MB): ⌃O opens it in your editor");
+        }
+        let mut out = io::stdout();
+        let sent = write!(out, "\x1b]52;c;{}\x07", base64(text.as_bytes())).and_then(|()| out.flush());
+        match sent {
+            Ok(()) => self.remark(&format!("copied {}", lines(text.lines().count()))),
+            Err(e) => self.status = Status::Error(format!("couldn't copy: {e}")),
+        }
+    }
+
+    /// A paste goes into the note under the cursor, as one note.
+    fn paste(&mut self, text: &str) {
+        if text.len() > PASTE_MAX {
+            let mb = text.len() as f64 / (1 << 20) as f64;
+            return self.remark(&format!("that's {mb:.1} MB: a paste can be up to 1 MB"));
+        }
+        let n = self.ed.paste(text);
+        if n > 1 {
+            self.remark(&format!("pasted {} into this note", lines(n)));
+        }
+    }
+
     /// A remark in the status line, for a few seconds.
     fn remark(&mut self, text: &str) {
         self.status = Status::Info(text.to_string());
@@ -1034,7 +1099,7 @@ impl App {
                 Some(body) => self.message(body),
                 None if self.editing.is_some() => {}
                 None => {
-                    self.ed.insert(&text);
+                    self.paste(&text);
                     self.goal_x = None;
                     self.follow = true;
                 }
@@ -1067,7 +1132,19 @@ impl App {
             None => lay.locate(&self.ed, self.ed.cur).map_or(0, |(_, x)| x),
         };
         match lay.vertical(&self.ed, delta, goal) {
-            Some(cur) => self.ed.set_cursor(cur),
+            Some(cur) => {
+                // Up into a folded note: it opens out, and the cursor goes to
+                // its last line, as if it had been open all along.
+                let from_below = delta < 0 && (cur.sec, cur.idx) != (self.ed.cur.sec, self.ed.cur.idx);
+                let opens = from_below && lay.folded(cur.sec, cur.idx);
+                self.ed.set_cursor(cur);
+                if opens {
+                    let open = view::layout(&self.ed, self.geo.body.width);
+                    if let Some(at) = open.last_row_of(cur.sec, cur.idx).and_then(|ri| open.hit(&self.ed, ri, goal)) {
+                        self.ed.set_cursor(at);
+                    }
+                }
+            }
             None if delta < 0 => self.ed.home(),
             None => self.ed.end(),
         }
@@ -1088,6 +1165,7 @@ impl App {
             let block = editing.block.clone();
             match key.code {
                 KeyCode::Esc => self.hide(),
+                KeyCode::Char('c') if ctrl => self.copy(),
                 KeyCode::Char('o') if ctrl => match block {
                     Some(block) => self.go_to_editor(&block),
                     None => self.status = Status::Info("your editor's pane is still opening".into()),
@@ -1099,7 +1177,12 @@ impl App {
         match key.code {
             KeyCode::Esc => self.hide(),
             KeyCode::Char(c) if ctrl => match c.to_ascii_lowercase() {
-                'c' | 'q' => self.hide(),
+                'c' => self.copy(),
+                'x' => {
+                    if self.ed.delete_note() {
+                        self.remark("deleted · ⌃Z brings it back");
+                    }
+                }
                 's' => {
                     // Saving is automatic; asked for, it says so once.
                     self.ed.break_run();
@@ -1149,6 +1232,8 @@ impl App {
             KeyCode::Right if alt || ctrl => self.ed.word_right(),
             KeyCode::Left => self.ed.left(),
             KeyCode::Right => self.ed.right(),
+            KeyCode::Up if alt => self.ed.prev_note(),
+            KeyCode::Down if alt => self.ed.next_note(),
             KeyCode::Up => self.vertical(-1),
             KeyCode::Down => self.vertical(1),
             KeyCode::PageUp => self.vertical(-page),
@@ -1501,6 +1586,14 @@ pub fn log_path(dir: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn base64_matches_the_standard() {
+        for (plain, encoded) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foobar", "Zm9vYmFy")] {
+            assert_eq!(base64(plain.as_bytes()), encoded);
+        }
+        assert_eq!(base64("✎ note".as_bytes()), "4pyOIG5vdGU=");
+    }
 
     #[test]
     fn a_long_name_keeps_the_id_that_tells_it_apart() {
