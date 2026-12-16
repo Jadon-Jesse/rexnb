@@ -417,17 +417,23 @@ local function sane(b)
   return b[3] >= 0.1 and b[4] >= 0.15 and b[1] + b[3] <= 1.0001 and b[2] + b[4] <= 1.0001
 end
 
+-- Bumped when the default size changes, so sizes remembered from the old
+-- default give way to the new one, once; sizes you set after that stay.
+local STATE_VERSION = 2
+
 local function load_state()
   if state_loaded then return end
   state_loaded = true
   local st = rex.json.decode(read_file(state_path()) or "") or {}
+  if st.version ~= STATE_VERSION then return end
   for _, class in ipairs({ "wide", "narrow" }) do
     if type(st[class]) == "table" and sane(st[class].bounds) then saved_bounds[class] = st[class].bounds end
   end
 end
 
--- How many columns wide the window is, from one of its tiled panes.
-local function window_columns(sid, window)
+-- How many columns wide and rows tall the window is, from one of its tiled
+-- panes.
+local function window_size(sid, window)
   for _, layer in ipairs(window.layers or {}) do
     if layer.kind == "tiled" and layer.layout then
       local node = layer.layout
@@ -436,7 +442,10 @@ local function window_columns(sid, window)
       end
       if node and node.rect and node.rect[3] and node.rect[3] > 0 then
         local size = terminal_call(sid, node.block_id, "size")
-        if size and size.columns then return size.columns / node.rect[3] end
+        if size and size.columns then
+          local rows = size.rows and node.rect[4] and node.rect[4] > 0 and size.rows / node.rect[4] or nil
+          return size.columns / node.rect[3], rows
+        end
       end
     end
   end
@@ -444,8 +453,8 @@ local function window_columns(sid, window)
 end
 
 local function class_of(sid, window)
-  local cols = window_columns(sid, window)
-  return (cols and cols < NARROW) and "narrow" or "wide", cols
+  local cols, rows = window_size(sid, window)
+  return (cols and cols < NARROW) and "narrow" or "wide", cols, rows
 end
 
 local made_state_dir = false
@@ -463,7 +472,7 @@ local function remember_bounds(sid, window, b)
     rex.exec({ "mkdir", "-p", "-m", "700", cfg.state_dir }, { timeout = 5 })
     made_state_dir = true
   end
-  local st = {}
+  local st = { version = STATE_VERSION }
   for k, v in pairs(saved_bounds) do st[k] = { bounds = v } end
   local f = io.open(state_path(), "w")
   if f then
@@ -476,27 +485,34 @@ local function round(x)
   return math.floor(x * 10000 + 0.5) / 10000
 end
 
--- The note sits in the top-right corner, about 70 columns wide; in a narrow
--- window it takes most of the width.
-local function default_bounds(cols)
-  if cols and cols < NARROW then return { 0.03, 0.04, 0.94, 0.75 } end
-  local w = 0.40
-  if cols then w = math.max(0.30, math.min(0.50, 70 / cols)) end
-  return { round(1 - w - 0.015), 0.03, round(w), 0.72 }
+local function clamp(x, lo, hi)
+  return math.max(lo, math.min(hi, x))
+end
+
+-- The note's default place: sized for its content, not the screen. In a
+-- wide window, about 64 columns by 24 rows in the top-right corner (kept
+-- between 28% and 40% of the width and 35% and 55% of the height); in a
+-- narrow one, nearly the full width but half the height.
+local NOTE_COLUMNS, NOTE_ROWS = 64, 24
+local function default_bounds(cols, rows)
+  if cols and cols < NARROW then return { 0.03, 0.04, 0.94, 0.5 } end
+  local w = cols and clamp(NOTE_COLUMNS / cols, 0.28, 0.40) or 0.34
+  local h = rows and clamp(NOTE_ROWS / rows, 0.35, 0.55) or 0.45
+  return { round(1 - w - 0.012), 0.03, round(w), round(h) }
 end
 
 -- Opens a floating layer at the place for this window, trying the default
 -- place if the remembered one doesn't fit.
 local function new_layer(sid, window, layout, focus)
   load_state()
-  local class, cols = class_of(sid, window)
+  local class, cols, rows = class_of(sid, window)
   local function try(bounds)
     return rex.session.new_layer{
       session_id = sid, window_id = window.window_id, bounds = bounds, focus = focus, layout = layout,
     }
   end
-  local r, err = try(saved_bounds[class] or default_bounds(cols))
-  if not r and saved_bounds[class] then r, err = try(default_bounds(cols)) end
+  local r, err = try(saved_bounds[class] or default_bounds(cols, rows))
+  if not r and saved_bounds[class] then r, err = try(default_bounds(cols, rows)) end
   if not r then fail(err) end
   return r
 end
@@ -700,7 +716,8 @@ function M.setup(opts)
   cfg = {
     bin = (type(opts.bin) == "string" and opts.bin ~= "") and opts.bin or nil,
     dir = (type(opts.dir) == "string" and opts.dir ~= "") and opts.dir or nil,
-    state_dir = default_state_dir(),
+    -- Where the pane goes is kept with the notes when they're elsewhere.
+    state_dir = (type(opts.dir) == "string" and opts.dir ~= "") and opts.dir or default_state_dir(),
     editor = (type(editor) == "string" and editor ~= "") and editor or nil,
     open_in = opts.open_in == "editor" and "editor" or "rexnb",
     appearance = opts.appearance == "light" and "light" or "dark",

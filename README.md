@@ -145,16 +145,42 @@ entries go to Log. The old version is kept in `history/`.
 
 | Key | |
 |---|---|
-| typing, arrows, ⌥←/→, Home/End, ⌃A/⌃E | edit and move as usual |
+| typing, arrows, ⌥←/→, Home/End, ⌃A/⌃E | edit and move as usual (Home/End and ⌃A/⌃E go to the start and end of the line) |
+| ⌥↑ / ⌥↓ | to the note before / after, past a long one in one key |
 | ⏎ | a new note below (taking the text after the cursor with it) |
 | ⌃T | mark the note done: it moves to the top of Log. In Log, open it again |
 | ⇥ | between Next and Log |
 | ⌃N | a new note at the end of Next |
-| ⌃K, ⌃U, ⌃W | delete to the end, to the start, the word before |
+| ⌃K, ⌃U, ⌃W | delete to the end of the line, to its start, the word before |
+| ⌃C | copy the note you're on, all of it, to your clipboard |
+| ⌃X | delete the note you're on (⌃Z brings it back) |
 | ⌃Z / ⌃Y | undo / redo |
 | ⌃O | edit the note in your own editor, in a pane of its own over the note; it comes back when the editor closes, merged with anything added meanwhile |
 | ⌃S | save now (it saves by itself, quietly, as you type) |
 | esc | hide |
+
+### Pasting and long notes
+
+A paste goes into the note you're on, line breaks and all: however many
+lines it has, it's one note. A note longer than three rows folds to its
+first two and a `… 41 more lines` row while you're on another note, so long
+pastes don't flood the list; move onto it (or click it) and it opens out.
+⌥↑ and ⌥↓ skip past it. A paste can be up to 1 MB, and ⌃C copies a note
+of up to 1 MB. In the file, a note's further lines are indented under it,
+the way Markdown continues a list item:
+
+```markdown
+- [ ] build failed on CI:
+      error[E0308]: mismatched types
+        --> src/app.rs:12:5 <!-- added 2026-12-16 14:02:11 -->
+```
+
+### Where the note opens
+
+In a wide window the note opens in the top-right corner, about 64 columns
+by 24 rows, kept to 28–40% of the window's width and 35–55% of its height;
+in a narrow window (under 110 columns), nearly the full width but half the
+height. Move or resize it and that's where it opens next time.
 
 ## Settings
 
