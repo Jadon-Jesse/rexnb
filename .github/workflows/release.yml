@@ -73,7 +73,7 @@ jobs:
           if tar --version 2>/dev/null | grep -q bsdtar; then xattrs=--no-xattrs; else xattrs=; fi
           tar $xattrs -C dist -czf "dist/$pkg.tar.gz" "$pkg"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: rexnb-${{ matrix.target }}
           path: dist/rexnb-${{ matrix.target }}.tar.gz
