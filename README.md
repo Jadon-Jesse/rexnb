@@ -9,7 +9,7 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![Vibes](https://img.shields.io/badge/vibes-ff69b4)](#ai-disclaimer)
 
-<img src="docs/demo/demo.gif" alt="rexnb: a build fails in the terminal; ⌘' brings up the session's note in a floating pane, where a note is added, one is marked done, and the compiler error is pasted in and folds away; Esc hides the note, the tests pass, and ⌘' brings it back to mark the error done" width="820">
+<img src="docs/demo/demo.gif" alt="rexnb: writing a note, marking one done, pasting a long compiler error that folds away, copying it, deleting it and bringing it back" width="720">
 
 </div>
 
