@@ -10,6 +10,7 @@ hour or a week starts with *where was I?* already answered.
 [![CI](https://github.com/Jadon-Jesse/rexnb/actions/workflows/ci.yml/badge.svg)](https://github.com/Jadon-Jesse/rexnb/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Jadon-Jesse/rexnb)](https://github.com/Jadon-Jesse/rexnb/releases/latest)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![Vibes](https://img.shields.io/badge/vibes-coded%20%E2%9C%A8-ff69b4)](#disclaimer)
 
 <img src="docs/demo/demo.gif" alt="rexnb: writing a note, marking one done, pasting a long compiler error that folds away, copying it, deleting it and bringing it back" width="720">
 
@@ -189,6 +190,17 @@ Docker).
 `CHANGELOG.md`, merge to `master`, and push a tag like `v0.2.0`. The release
 workflow builds macOS and static Linux archives, writes `SHA256SUMS`, and
 publishes the release.
+
+## Disclaimer
+
+rexnb is vibe-coded: it was built largely by talking it through with an AI
+coding assistant, rather than written line by line. It's tested, reviewed and
+careful with your notes, but read the code before you trust it with anything
+that matters, and keep your own backups. It comes with no warranty (see the
+license).[^1]
+
+[^1]: It does work, though: it's used every day for real work in Rex by the
+    person who made it.
 
 ## License
 
