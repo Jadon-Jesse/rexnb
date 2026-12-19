@@ -419,18 +419,20 @@ impl Editor {
     }
 
     /// Pastes text into the note under the cursor, line breaks and all: a
-    /// paste is one note, however many lines it has. Tabs become spaces and
-    /// other control characters go. Undoes in one step. Returns how many
-    /// lines it pasted.
+    /// paste is one note, however many lines it has. Tabs become spaces,
+    /// other control characters go, and so do line breaks at its end (text
+    /// copied from a terminal usually ends with one). Undoes in one step.
+    /// Returns how many lines it pasted.
     pub fn paste(&mut self, text: &str) -> usize {
         let text = text.replace("\r\n", "\n").replace('\r', "\n").replace('\t', "    ");
         let text: String = text.chars().filter(|&c| c == '\n' || !c.is_control()).collect();
+        let text = text.trim_end_matches('\n');
         if text.is_empty() {
             return 0;
         }
         self.checkpoint(Kind::Other);
         let Cur { sec, idx, col } = self.cur;
-        self.list_mut(sec)[idx].text.insert_str(col, &text);
+        self.list_mut(sec)[idx].text.insert_str(col, text);
         self.touch(sec, idx);
         self.cur.col += text.len();
         // Typing after a paste is a step of its own.
@@ -703,7 +705,7 @@ mod tests {
     fn a_paste_is_one_note_and_undoes_in_one_step() {
         let mut e = ed("## Next\n- [ ] see:\n- [ ] other\n");
         e.set_cursor(Cur { sec: Sec::Next, idx: 0, col: 4 });
-        assert_eq!(e.paste(" first\r\nsecond\tx\u{7}\n\nlast"), 4);
+        assert_eq!(e.paste(" first\r\nsecond\tx\u{7}\n\nlast\n\n"), 4, "line breaks at the end go");
         assert_eq!(e.text(Sec::Next, 0), "see: first\nsecond    x\n\nlast");
         assert_eq!(e.len(Sec::Next), 2, "no new notes");
         e.insert("!");
