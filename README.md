@@ -7,7 +7,7 @@
 [![CI](https://github.com/Jadon-Jesse/rexnb/actions/workflows/ci.yml/badge.svg)](https://github.com/Jadon-Jesse/rexnb/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Jadon-Jesse/rexnb?sort=semver)](https://github.com/Jadon-Jesse/rexnb/releases/latest)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
-[![Vibes](https://img.shields.io/badge/vibes-ff69b4)](#disclaimer)
+[![Vibes](https://img.shields.io/badge/vibes-ff69b4)](#ai-disclaimer)
 
 <img src="docs/demo/demo.gif" alt="rexnb: a build fails in the terminal; ⌘' brings up the session's note in a floating pane, where a note is added, one is marked done, and the compiler error is pasted in and folds away; Esc hides the note, the tests pass, and ⌘' brings it back to mark the error done" width="820">
 
@@ -188,11 +188,19 @@ Docker).
 workflow builds macOS and static Linux archives, writes `SHA256SUMS`, and
 publishes the release.
 
-## Disclaimer
+## AI disclaimer
 
-rexnb is vibe-coded: designed and built together with an AI coding assistant.
-It's tested, reviewed, and used every day for real work in Rex. Like any
-open-source tool, it comes without a warranty (see the license).
+| Part | Handled by |
+|---|:---:|
+| Codebase | AI |
+| Code Review | AI |
+| Pull Requests | AI |
+| Merge | AI |
+| Triage | AI |
+| Functional Review | Human |
+| Specification | Human |
+| Design Choices | Human |
+| Project Roadmap | Human |
 
 ## License
 
