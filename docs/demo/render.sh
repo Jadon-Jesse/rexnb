@@ -11,7 +11,10 @@ case "$(uname -m)" in arm64 | aarch64) arch=aarch64 ;; *) arch=x86_64 ;; esac
 bin=$("$ROOT/scripts/build-linux.sh" "$arch")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-cp "$bin" "$DEMO/demo.tape" "$DEMO/note.md" "$DEMO/paste.txt" "$DEMO/tmux.conf" "$work/"
+cp "$bin" "$work/rexnb"
+for f in demo.tape note.md paste.txt cargo-fail.txt cargo-ok.txt tmux.conf note-tmux.conf note.sh; do
+  cp "$DEMO/$f" "$work/"
+done
 
 docker build -q -t rexnb-vhs "$DEMO" >/dev/null
 docker run --rm -v "$work:/vhs" rexnb-vhs demo.tape

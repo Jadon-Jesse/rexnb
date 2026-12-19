@@ -6,6 +6,11 @@ All notable changes to rexnb are recorded here. The format follows
 
 ## [Unreleased]
 
+### Documentation
+
+- The demo shows the note as it's used: a floating pane over a terminal
+  session, brought up with ⌘' and put away with Esc.
+
 ## [0.2.0] - 2026-12-16
 
 ### Added
