@@ -15,7 +15,8 @@ All notable changes to rexnb are recorded here. The format follows
   hosts too).
 - **⌃X deletes** the note you're on; ⌃Z brings it back.
 - **Pasting long content:** a paste goes into the note you're on, line
-  breaks and all, as one note (up to 1 MB). Notes longer than three rows
+  breaks and all, as one note (up to 1 MB; line breaks at its end are
+  dropped). Notes longer than three rows
   fold to two rows and "… N more lines" while you're elsewhere, and open
   out when you move onto them. **⌥↑ / ⌥↓** jump to the note before or
   after.
@@ -30,6 +31,11 @@ All notable changes to rexnb are recorded here. The format follows
 - Home/End, ⌃A/⌃E, ⌃K and ⌃U work on the line the cursor is on.
 - Undo keeps at most 16 MB of history, so large pastes can't make it grow
   without bound.
+
+### Documentation
+
+- A shorter README with an animated demo, recorded with VHS from
+  `docs/demo/demo.tape` (`docs/demo/render.sh` rebuilds it).
 
 ### Upgrading
 

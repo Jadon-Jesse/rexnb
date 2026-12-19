@@ -1,0 +1,11 @@
+CI failed on feat/auth:
+error[E0308]: mismatched types
+  --> src/auth/refresh.rs:42:17
+   |
+42 |     let ttl = token.expires_in;
+   |               ^^^^^^^^^^^^^^^^ expected `Duration`, found `u64`
+   |
+help: convert the seconds into a `Duration`
+   |
+42 |     let ttl = Duration::from_secs(token.expires_in);
+   |               ++++++++++++++++++++                +

@@ -72,6 +72,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Syntax
-        run: for f in install.sh uninstall.sh scripts/*.sh; do sh -n "$f"; done
+        run: for f in install.sh uninstall.sh scripts/*.sh docs/demo/render.sh; do sh -n "$f"; done
       - name: ShellCheck
-        run: shellcheck --severity=warning install.sh uninstall.sh scripts/*.sh
+        run: shellcheck --severity=warning install.sh uninstall.sh scripts/*.sh docs/demo/render.sh
