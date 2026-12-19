@@ -2,7 +2,7 @@
 name = "rexnb"
 version = "0.2.0"
 edition = "2024"
-description = "Session notes for the Rex terminal: one structured note per session, a keystroke away."
+description = "Keep track of where you left off in each Rex session."
 license = "Apache-2.0"
 repository = "https://github.com/Jadon-Jesse/rexnb"
 readme = "README.md"
