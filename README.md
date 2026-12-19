@@ -2,17 +2,14 @@
 
 # rexnb
 
-Keep track of where you left off in each Rex session.
-
-A small note for each [Rex](https://www.superlogical.com/rex) session, opened
-and hidden with ⌘'.
+**Sticky notes for your [Rex](https://www.superlogical.com/rex) sessions.**
 
 [![CI](https://github.com/Jadon-Jesse/rexnb/actions/workflows/ci.yml/badge.svg)](https://github.com/Jadon-Jesse/rexnb/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Jadon-Jesse/rexnb?sort=semver)](https://github.com/Jadon-Jesse/rexnb/releases/latest)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![Vibes](https://img.shields.io/badge/vibes-ff69b4)](#disclaimer)
 
-<img src="docs/demo/demo.gif" alt="rexnb: writing a note, marking one done, pasting a long compiler error that folds away, copying it, deleting it and bringing it back" width="720">
+<img src="docs/demo/demo.gif" alt="rexnb: a build fails in the terminal; ⌘' brings up the session's note in a floating pane, where a note is added, one is marked done, and the compiler error is pasted in and folds away; Esc hides the note, the tests pass, and ⌘' brings it back to mark the error done" width="820">
 
 </div>
 
@@ -193,14 +190,9 @@ publishes the release.
 
 ## Disclaimer
 
-rexnb is vibe-coded: it was built largely by talking it through with an AI
-coding assistant, rather than written line by line. It's tested, reviewed and
-careful with your notes, but read the code before you trust it with anything
-that matters, and keep your own backups. It comes with no warranty (see the
-license).<sup>1</sup>
-
-<sub>1. It does work, though: it's used every day for real work in Rex by the
-person who made it.</sub>
+rexnb is vibe-coded: designed and built together with an AI coding assistant.
+It's tested, reviewed, and used every day for real work in Rex. Like any
+open-source tool, it comes without a warranty (see the license).
 
 ## License
 
